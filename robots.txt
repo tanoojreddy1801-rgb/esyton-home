@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://esyton.com/insights/sitemap.xml
