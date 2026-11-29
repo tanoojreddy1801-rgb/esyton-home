@@ -17,6 +17,9 @@ concurrency:
   group: build-insights
   cancel-in-progress: false
 
+env:
+  INDEXNOW_KEY: 8368fd38fb464785e70a18e28c965f8d
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -45,6 +48,7 @@ jobs:
           cp -r insights-app/dist/insights-app/browser/. insights/
 
       - name: Commit and publish
+        id: commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -53,6 +57,7 @@ jobs:
           git add -A -- insights
           if git diff --cached --quiet; then
             echo "No changes."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             git commit -m "Update Insights site"
             pushed=0
@@ -63,4 +68,21 @@ jobs:
             done
             if [ "$pushed" != "1" ]; then echo "Could not push after 5 attempts"; exit 1; fi
             gh api -X POST "repos/${{ github.repository }}/pages/builds" || true
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
+
+      # Tell Bing and other IndexNow search engines about new/changed pages (Google finds them through the sitemap).
+      - name: Notify search engines (IndexNow)
+        if: steps.commit.outputs.changed == 'true'
+        continue-on-error: true
+        run: |
+          sleep 150   # give GitHub Pages time to publish the new pages first
+          node -e "
+            const fs = require('fs');
+            const urls = [...fs.readFileSync('insights/sitemap.xml', 'utf8').matchAll(/<loc>([^<]+)<\\/loc>/g)].map(m => m[1]).slice(0, 500);
+            const key = process.env.INDEXNOW_KEY;
+            fs.writeFileSync('indexnow.json', JSON.stringify({ host: 'esyton.com', key, keyLocation: 'https://esyton.com/' + key + '.txt', urlList: urls }));
+          "
+          curl -sS -o /dev/null -w "IndexNow HTTP %{http_code}\n" -X POST "https://api.indexnow.org/IndexNow" \
+            -H "Content-Type: application/json; charset=utf-8" --data @indexnow.json
+          rm -f indexnow.json
